@@ -1,0 +1,7 @@
+google-adk
+google-genai
+streamlit
+requests
+python-dotenv
+matplotlib
+pandas
