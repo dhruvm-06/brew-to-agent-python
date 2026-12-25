@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import os
+import re
 import tempfile
 import uuid
 from pathlib import Path
@@ -33,6 +34,27 @@ import tools
 APP_NAME = "brew_to_agent_kiosk"
 USER_ID = "kiosk_customer"
 BENCHMARK_CSV = Path(__file__).resolve().parent / "benchmark_results.csv"
+OFF_TOPIC_REGEX = re.compile(
+    r"("
+    r"\b(?:write|generate|create|give|make|show|debug|fix|explain)\b.{0,40}"
+    r"\b(?:code|program|script|snippet|algorithm|function|class|sql|query|html|css|regex|essay|poem|story|homework|assignment)\b"
+    r"|\b(?:python|javascript|typescript|c\+\+|c#|golang|kotlin|swift|react|leetcode|dsa)\b"
+    r"|\b(?:line code|lines of code|source code|for loop|while loop|binary search|fibonacci|palindrome|factorial|java (?:code|program))\b"
+    r"|\b(?:solve (?:this|the) (?:math|equation|integral)|who won the|capital of)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+OFF_TOPIC_REPLY = (
+    "I'm Brew-to-Agent, your coffee shop barista assistant. "
+    "I can only help with our menu, allergen-safe recommendations, placing orders, "
+    "and checking order status. What would you like to drink today?"
+)
+
+
+def _is_off_topic_request(text: str) -> bool:
+    """Block obvious coding, homework, and trivia prompts before calling Gemini."""
+    return bool(OFF_TOPIC_REGEX.search(text))
 
 
 def _ensure_api_key() -> str | None:
@@ -294,7 +316,11 @@ def _handle_user_prompt(user_text: str) -> None:
         return
 
     session_id = st.session_state["session_id"]
-    database.save_chat_message(session_id, "user", clean_text)
+
+    if _is_off_topic_request(clean_text):
+        database.save_chat_message(session_id, "user", clean_text)
+        database.save_chat_message(session_id, "assistant", OFF_TOPIC_REPLY)
+        return
 
     api_key = _ensure_api_key()
     if not api_key:
@@ -302,6 +328,7 @@ def _handle_user_prompt(user_text: str) -> None:
             "GEMINI_API_KEY is not configured. Add it to your `.env` file "
             "and reload the app to chat with the barista."
         )
+        database.save_chat_message(session_id, "user", clean_text)
         database.save_chat_message(session_id, "assistant", error_msg)
         return
 
@@ -323,6 +350,7 @@ def _handle_user_prompt(user_text: str) -> None:
                 merged.append(token)
         st.session_state["active_allergens"] = merged
 
+    database.save_chat_message(session_id, "user", clean_text)
     database.save_chat_message(session_id, "assistant", reply)
 
     if used_model != agent_module.DEFAULT_MODEL:
@@ -332,8 +360,7 @@ def _handle_user_prompt(user_text: str) -> None:
             f"Order #{placed_order['order_id']} placed! "
             f"Total: ₹{float(placed_order.get('total_amount_inr', 0)):.2f}"
         )
-
-
+        
 def _render_sidebar() -> None:
     """Render live SQLite menu and allergen guardrail status indicator."""
     with st.sidebar:
